@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import csv
 import json
+import logging
+import re
 import sqlite3
 from collections import Counter
 from datetime import datetime
@@ -150,6 +152,24 @@ class ArchiveExporter:
             ocr_status_counter=self.ocr_status_counter,
             sqlite_path=self.sqlite_path,
         )
+
+        # Prune only after every output is written and the SQLite database is closed.
+        # If generation fails above, this block is never reached and existing files remain.
+        timestamp_match = re.fullmatch(
+            r"archive_index_(\d{8}_\d{6})\.sqlite", self.sqlite_path.name
+        )
+        if timestamp_match:
+            try:
+                from index_retention import prune_output_generations
+
+                prune_output_generations(
+                    self.output_dir,
+                    timestamp_match.group(1),
+                    logger=logging.getLogger(__name__),
+                )
+            except Exception:
+                # Retention is housekeeping and must never change export success.
+                logging.getLogger(__name__).exception("Output retention skipped")
 
         return {
             "csv": self.csv_path,

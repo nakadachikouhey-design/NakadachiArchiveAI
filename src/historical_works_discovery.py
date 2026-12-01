@@ -11,6 +11,7 @@ from typing import Any, Iterable
 
 import kio_node_automation as automation
 import scan_archive
+from search_archive import connect_readonly, latest_usable_index
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 CONFIG_PATH = PROJECT_DIR / 'config' / 'historical_works.json'
@@ -66,11 +67,7 @@ def _archive_output_dir() -> Path:
 
 
 def latest_archive_db() -> Path | None:
-    output_dir = _archive_output_dir()
-    candidates = [p for p in output_dir.glob('archive_index*.sqlite') if p.is_file()]
-    if not candidates:
-        return None
-    return max(candidates, key=lambda p: p.stat().st_mtime_ns)
+    return latest_usable_index(_archive_output_dir())
 
 
 def _json_list(value: Any) -> list[str]:
@@ -128,7 +125,7 @@ def discover_from_archive_index(db_path: Path, config: dict[str, Any]) -> tuple[
         ORDER BY id
     '''
     try:
-        conn = sqlite3.connect(f'file:{db_path}?mode=ro', uri=True)
+        conn = connect_readonly(db_path)
     except sqlite3.Error as exc:
         return results, 0, [], [f'{db_path}: {exc}']
 

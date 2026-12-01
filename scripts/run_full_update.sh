@@ -16,16 +16,11 @@ if [ "$DRY_RUN" = "1" ]; then
   exit 0
 fi
 
-OUTPUT_DIR="$HOME/NakadachiArchiveAI/output"
-LATEST_DB="$(ls -1t "$OUTPUT_DIR"/archive_index*.sqlite 2>/dev/null | head -n 1)"
-if [ -z "$LATEST_DB" ]; then
-  echo "No archive SQLite database found in $OUTPUT_DIR" >&2
+LATEST_DB="$(PYTHONPATH=src python3 -B -c 'import search_archive; print(search_archive.resolve_db_path())')"
+if [ ! -f "$LATEST_DB" ]; then
+  echo "No archive SQLite database found" >&2
   exit 1
 fi
-
-# Merge Trancend_AI_Index as catalog-only fallback metadata. Existing records
-# scanned directly from source files always win; source files are never changed.
-python3 -B src/merge_external_catalog.py --db "$LATEST_DB"
 
 # Historical Works Discovery uses the newest archive database automatically.
 python3 -B src/historical_works_discovery.py

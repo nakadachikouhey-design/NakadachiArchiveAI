@@ -5,6 +5,7 @@ import json
 import re
 import sqlite3
 import sys
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -103,8 +104,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Search and retrieve Nakadachi Archive AI knowledge bases.")
     parser.add_argument(
         "--db",
-        default=DEFAULT_DB,
-        help="Path to archive_index.sqlite. If missing, the newest archive_index*.sqlite in the folder is used.",
+        default=None,
+        help="Use a specific SQLite index. The default selects the latest usable archive generation.",
     )
     subparsers = parser.add_subparsers(dest="command")
 
@@ -154,7 +155,7 @@ def main() -> int:
         print(f"Database not found: {db_path}")
         return 1
 
-    with connect_readonly(db_path) as db:
+    with closing(connect_readonly(db_path)) as db:
         db.row_factory = sqlite3.Row
         if args.command == "search":
             results = search(db, args)
@@ -186,8 +187,8 @@ def add_search_args(parser: argparse.ArgumentParser) -> None:
 def add_db_arg(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--db",
-        default=DEFAULT_DB,
-        help="Path to archive_index.sqlite. If missing, the newest archive_index*.sqlite in the folder is used.",
+        default=argparse.SUPPRESS,
+        help="Use a specific SQLite index. The default selects the latest usable archive generation.",
     )
 
 
@@ -195,7 +196,16 @@ def normalize_argv(argv: list[str]) -> list[str]:
     commands = {"search", "related", "context", "inspect"}
     if not argv:
         return argv
-    first_positional_index = next((index for index, item in enumerate(argv) if not item.startswith("-")), None)
+    first_positional_index = None
+    skip_value = False
+    for index, item in enumerate(argv):
+        if skip_value:
+            skip_value = False
+        elif item == "--db":
+            skip_value = True
+        elif not item.startswith("-"):
+            first_positional_index = index
+            break
     if first_positional_index is None:
         return argv
     if argv[first_positional_index] in commands:
@@ -203,20 +213,43 @@ def normalize_argv(argv: list[str]) -> list[str]:
     return [*argv[:first_positional_index], "search", *argv[first_positional_index:]]
 
 
-def resolve_db_path(path_value: str) -> Path:
-    db_path = Path(path_value).expanduser().resolve()
-    if db_path.exists():
-        return db_path
-    output_dir = db_path.parent
-    if output_dir.exists():
-        matches = sorted(output_dir.glob("archive_index*.sqlite"), key=lambda path: path.stat().st_mtime)
-        if matches:
-            return matches[-1]
-    return db_path
+def resolve_db_path(path_value: str | None = None) -> Path:
+    if path_value is not None:
+        return Path(path_value).expanduser().resolve()
+
+    baseline = Path(DEFAULT_DB).expanduser().resolve()
+    return latest_usable_index(baseline.parent) or baseline
+
+
+def latest_usable_index(output_dir: Path) -> Path | None:
+    generations = sorted(
+        (path for path in output_dir.glob("archive_index_*.sqlite")
+         if re.fullmatch(r"archive_index_[0-9]{8}_[0-9]{6}\.sqlite", path.name)),
+        reverse=True,
+    )
+    for candidate in [*generations, output_dir / "archive_index.sqlite"]:
+        if not candidate.is_file():
+            continue
+        try:
+            with closing(connect_readonly(candidate)) as db:
+                db.execute("SELECT id, full_path, file_name, text_excerpt, ocr_text FROM files LIMIT 1").fetchone()
+                db.execute("SELECT 1 FROM duplicate_groups LIMIT 1").fetchone()
+            return candidate
+        except sqlite3.Error as exc:
+            print(f"Skipping unusable archive index {candidate}: {exc}", file=sys.stderr)
+    return None
 
 
 def connect_readonly(db_path: Path) -> sqlite3.Connection:
-    return sqlite3.connect(f"file:{db_path}?mode=ro&immutable=1", uri=True)
+    db_path = db_path.resolve()
+    wal_path = db_path.with_name(f"{db_path.name}-wal")
+    try:
+        has_wal_frames = wal_path.stat().st_size > 32
+    except FileNotFoundError:
+        has_wal_frames = False
+    # Published snapshots may be stored in directories where SQLite cannot create sidecars.
+    options = "mode=ro" if has_wal_frames else "mode=ro&immutable=1"
+    return sqlite3.connect(f"{db_path.as_uri()}?{options}", uri=True)
 
 
 def search(db: sqlite3.Connection, args: argparse.Namespace) -> list[dict[str, Any]]:

@@ -1,8 +1,16 @@
 # Nakadachi Archive AI
 
-Nakadachi Archive AI is a read-only local knowledge-base and business-assistant system for cultural projects. It indexes files on a Mac, external HDD, and locally synced Google Drive folders, then helps AI retrieve evidence for planning, marketing, sales, grant applications, document creation, and decision support.
+Nakadachi Archive AI provides on-demand local archive search for ChatGPT, Work, and Codex.
 
-It never moves, deletes, renames, or edits source files.
+Search opens the index read-only and leaves source files in their existing locations.
+
+## Local locations
+
+- Code repository: https://github.com/nakadachikouhey-design/NakadachiArchiveAI
+- Mac checkout: `/Users/phikohey/KIO/NakadachiArchiveAI`
+- Generated indexes, knowledge runs, assistant packs, state and logs: `/Users/phikohey/NakadachiArchiveAI`
+- These directories have different responsibilities; do not merge or delete one as a duplicate.
+- Output retention and protected recovery data: [storage retention](docs/storage-retention.md).
 
 ## Structure
 
@@ -16,12 +24,9 @@ NakadachiArchiveAI/
 ├── scripts/
 │   ├── run_archive.sh
 │   ├── run_assistant.sh
-│   ├── run_auto_update.sh
-│   ├── install_launch_agent.sh
 │   ├── run_knowledge_engine.sh
 │   └── run_full_update.sh
 └── src/
-    ├── auto_update.py
     ├── ai_classifier.py
     ├── assistant_ai.py
     ├── classify_rules.py
@@ -35,7 +40,7 @@ NakadachiArchiveAI/
 ## Run Indexing
 
 ```bash
-cd "/Users/phikohey/Documents/AI・自動化研究所/NakadachiArchiveAI"
+cd "/Users/phikohey/KIO/NakadachiArchiveAI"
 ./scripts/run_archive.sh
 ```
 
@@ -51,27 +56,7 @@ Full update for the index, Knowledge Engine, and all AI assistant packs:
 ./scripts/run_full_update.sh
 ```
 
-## Automatic Refresh
-
-Run one automatic refresh:
-
-```bash
-./scripts/run_auto_update.sh --once
-```
-
-Check automatic-refresh status:
-
-```bash
-python3 -B src/auto_update.py status
-```
-
-Install the macOS LaunchAgent for continuous background refresh:
-
-```bash
-./scripts/install_launch_agent.sh
-```
-
-The LaunchAgent runs at login and every 6 hours. If `/Volumes/Transcend` or a Google Drive sync folder is unavailable, it records a warning and continues with the available scan roots. New files become searchable after the next refresh.
+The search service starts on request through MCP stdio. Scheduled refresh and the local-node GitHub monitor, retry, and repair commands have been retired.
 
 Outputs are written to:
 
@@ -90,7 +75,7 @@ Generated files include:
 - `duplicate_report.json`
 - `summary.md`
 
-Existing output files are not overwritten; timestamped files are created.
+Existing output files are not overwritten; timestamped files are created. After a successful export, timestamped `archive_index_*` and `duplicate_report_*` outputs retain the latest three generations. Files with the same timestamp form one generation, including SQLite sidecar files. Older generations are deleted only after all normal files for the new generation exist, and every deletion is written to the application log. A failed or incomplete generation does not trigger deletion. Untimestamped baseline files, summaries, and other output files are unchanged.
 
 ## Search
 
@@ -102,6 +87,15 @@ python3 src/search_archive.py inspect --format markdown
 ```
 
 The SQLite database includes the `ai_search_documents` view for direct AI/SQL access.
+
+By default, CLI search and historical discovery select the newest usable timestamped SQLite index by generation name. CLI search accepts `--db` to select a specific file.
+
+```bash
+python3 src/kio_mcp_server.py
+python3 src/historical_works_discovery.py
+```
+
+MCP exposes `archive_search` for SQLite search and `file_search` for current files and folders on mounted volumes, including `/Volumes/Trancend`. Historical discovery generates reports when explicitly invoked. CLI search can return JSON on request with `--format json`.
 
 ## AI Knowledge Engine
 

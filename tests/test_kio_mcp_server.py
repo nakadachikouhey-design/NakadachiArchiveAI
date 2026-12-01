@@ -34,19 +34,14 @@ class KioMcpServerTests(unittest.TestCase):
             mcp.handle_message({"jsonrpc": "2.0", "method": "notifications/initialized"})
         )
 
-    def test_tools_list_contains_read_and_allowlisted_write_tools(self) -> None:
+    def test_tools_list_contains_only_read_only_search(self) -> None:
         response = mcp.handle_message(
             {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}
         )
         assert response is not None
         tools = {item["name"]: item for item in response["result"]["tools"]}
-        self.assertIn("heartbeat", tools)
-        self.assertIn("engineering_loop_status", tools)
-        self.assertIn("github_sync", tools)
-        self.assertIn("knowledge_update", tools)
-        self.assertTrue(tools["heartbeat"]["annotations"]["readOnlyHint"])
-        self.assertFalse(tools["github_sync"]["annotations"]["readOnlyHint"])
-        self.assertNotIn("shell", tools)
+        self.assertEqual(set(tools), {"archive_search", "file_search"})
+        self.assertTrue(all(tool["annotations"]["readOnlyHint"] for tool in tools.values()))
 
     def test_unknown_tool_is_protocol_error(self) -> None:
         response = mcp.handle_message(

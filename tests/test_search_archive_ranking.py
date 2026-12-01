@@ -1,13 +1,31 @@
 from __future__ import annotations
 
+import sqlite3
 import sys
+import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 import search_archive
+
+
+class SearchArchiveIndexTests(unittest.TestCase):
+    def test_selects_newest_usable_generation_over_legacy_baseline(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            expected = output / "archive_index_20261201_055552.sqlite"
+            for candidate in [expected, output / "archive_index.sqlite"]:
+                with closing(sqlite3.connect(candidate)) as connection:
+                    connection.executescript("""
+                        CREATE TABLE files (id, full_path, file_name, text_excerpt, ocr_text);
+                        CREATE TABLE duplicate_groups (id);
+                    """)
+            (output / "archive_index_20261202_055552.sqlite").write_text("invalid")
+            self.assertEqual(search_archive.latest_usable_index(output), expected)
 
 
 class SearchArchiveRankingTests(unittest.TestCase):

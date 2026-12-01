@@ -26,7 +26,7 @@ EXT_KEYS = ("extension", "ext", "suffix")
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Merge a read-only external file catalog into the latest archive SQLite index.")
-    parser.add_argument("--db", default=search_archive.DEFAULT_DB)
+    parser.add_argument("--db", required=True, help="SQLite generation to update explicitly.")
     parser.add_argument("--catalog", default=DEFAULT_CATALOG)
     parser.add_argument("--source-root", default=DEFAULT_ROOT)
     args = parser.parse_args()
@@ -61,10 +61,8 @@ def merge_catalog(db_path: Path, catalog_path: Path, source_root: str) -> int:
                     continue
                 insert_record(db, record)
                 added += 1
-                if added % 1000 == 0:
-                    db.commit()
-        db.commit()
-        rebuild_fts(db)
+        if added:
+            rebuild_fts(db)
         db.commit()
     finally:
         db.close()
@@ -75,7 +73,12 @@ def catalog_record(row: dict[str, str], source_root: str) -> dict[str, Any] | No
     full_path = first(row, PATH_KEYS)
     if not full_path:
         return None
+    root = Path(source_root)
     path = Path(full_path)
+    if not path.is_absolute():
+        path = root / path
+    if ".." in path.parts or not path.is_relative_to(root) or path == root:
+        return None
     record: dict[str, Any] = {
         "file_name": first(row, NAME_KEYS) or path.name,
         "extension": (first(row, EXT_KEYS) or path.suffix).lower(),

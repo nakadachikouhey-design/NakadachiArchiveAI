@@ -303,41 +303,15 @@ def write_heartbeat(data: dict[str, Any]) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description='KIO always-on local node controller.')
-    parser.add_argument('command', choices=['cycle', 'status', 'run', 'watch-files', 'monitor-prs', 'engineering-loop', 'notify-test'])
-    parser.add_argument('action', nargs='?')
-    args = parser.parse_args()
-
-    if args.command == 'cycle':
-        print(json.dumps(cycle(), ensure_ascii=False, indent=2))
-        return 0
-    if args.command == 'status':
-        heartbeat = STATE_DIR / 'heartbeat.json'
-        if heartbeat.exists():
-            print(heartbeat.read_text(encoding='utf-8'))
-        else:
-            print(json.dumps({'status': 'not_started', 'state_dir': str(STATE_DIR)}, ensure_ascii=False, indent=2))
-        return 0
-    if args.command == 'watch-files':
-        print(json.dumps(automation.file_watch_cycle(execute_action_once), ensure_ascii=False, indent=2))
-        return 0
-    if args.command == 'monitor-prs':
-        print(json.dumps(automation.pr_monitor_cycle(), ensure_ascii=False, indent=2))
-        return 0
-    if args.command == 'engineering-loop':
-        result = engineering.engineering_loop_cycle(automation.monitored_repos(), automation.slack_notify)
-        print(json.dumps(kio_json_safe.make_json_safe(result), ensure_ascii=False, indent=2))
-        return 0 if result.get('status') in {'ok', 'partial', 'baseline_created', 'disabled'} else 1
-    if args.command == 'notify-test':
-        result = automation.slack_notify('✅ KIO Local Agent: Slack通知テストに成功しました。')
-        print(json.dumps(result, ensure_ascii=False, indent=2))
-        return 0 if result.get('status') in {'ok', 'skipped'} else 1
-    if not args.action:
-        parser.error('run requires an action')
-    result = execute_action(args.action)
-    safe_result = kio_json_safe.make_json_safe(result)
-    print(json.dumps(safe_result, ensure_ascii=False, indent=2))
-    return 0 if safe_result.get('status') in {'ok', 'rejected', 'skipped_dirty_worktree', 'baseline_created', 'partial'} else 1
+    parser = argparse.ArgumentParser(description='Read legacy KIO local-node status.')
+    parser.add_argument('command', choices=['status'])
+    parser.parse_args()
+    heartbeat = STATE_DIR / 'heartbeat.json'
+    if heartbeat.exists():
+        print(heartbeat.read_text(encoding='utf-8'))
+    else:
+        print(json.dumps({'status': 'not_started', 'state_dir': str(STATE_DIR)}, ensure_ascii=False))
+    return 0
 
 
 if __name__ == '__main__':

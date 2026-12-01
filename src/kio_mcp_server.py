@@ -1,33 +1,21 @@
 from __future__ import annotations
 
 import json
-import os
 import sys
-from pathlib import Path
+import argparse
+import sqlite3
+from contextlib import closing
 from typing import Any
 
-import kio_node_agent as node
+import search_archive
 import storage_search
 
 SERVER_NAME = "kio-executive-agent"
-SERVER_VERSION = "0.4.0"
-STATE_DIR = Path(os.path.expanduser("~/NakadachiArchiveAI/agent_state"))
+SERVER_VERSION = "0.5.0"
 
 READ_TOOLS = {
-    "repo_status": {
-        "description": "Read the local NakadachiArchiveAI git working-tree status.",
-        "annotations": {"readOnlyHint": True, "destructiveHint": False},
-    },
-    "heartbeat": {
-        "description": "Read the latest KIO Mac mini local-node heartbeat.",
-        "annotations": {"readOnlyHint": True, "destructiveHint": False},
-    },
-    "engineering_loop_status": {
-        "description": "Read the persisted KIO Engineering Loop state and handled workflow runs.",
-        "annotations": {"readOnlyHint": True, "destructiveHint": False},
-    },
-    "pr_monitor_status": {
-        "description": "Read the latest monitored GitHub pull-request state collected by the local node.",
+    "archive_search": {
+        "description": "Search the local SQLite archive by name, path, tags, text and OCR.",
         "annotations": {"readOnlyHint": True, "destructiveHint": False},
     },
     "file_search": {
@@ -40,24 +28,17 @@ READ_TOOLS = {
     },
 }
 
-WRITE_TOOLS = {
-    "github_sync": "Fetch and fast-forward the local NakadachiArchiveAI checkout when the worktree is clean.",
-    "knowledge_update": "Run the allowlisted Knowledge Engine update.",
-    "archive_update": "Run the allowlisted archive update.",
-    "assistant_build": "Run the allowlisted Assistant Pack build.",
-    "full_update": "Run the allowlisted Archive → Knowledge Engine → Assistant Pack full update.",
-    "engineering_loop": "Run one KIO Engineering Loop cycle using the configured monitored repositories.",
-}
-
-
-def _json_file(path: Path, default: Any) -> Any:
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, json.JSONDecodeError, OSError):
-        return default
-
-
 def _read_tool_schema(name: str) -> dict[str, Any]:
+    if name == "archive_search":
+        return {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "minLength": 1},
+                "max_results": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20},
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        }
     if name == "file_search":
         return {
             "type": "object",
@@ -88,20 +69,6 @@ def tool_definitions() -> list[dict[str, Any]]:
                 "description": metadata["description"],
                 "inputSchema": _read_tool_schema(name),
                 "annotations": metadata["annotations"],
-            }
-        )
-    for name, description in WRITE_TOOLS.items():
-        tools.append(
-            {
-                "name": name,
-                "title": name.replace("_", " ").title(),
-                "description": description,
-                "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
-                "annotations": {
-                    "readOnlyHint": False,
-                    "destructiveHint": False,
-                    "idempotentHint": name in {"github_sync", "knowledge_update", "archive_update", "assistant_build", "full_update"},
-                },
             }
         )
     return tools
@@ -141,27 +108,26 @@ def call_tool(name: str, arguments: dict[str, Any] | None = None) -> dict[str, A
         )
         return _tool_result(result, is_error=result.get("status") == "rejected")
 
-    if arguments:
-        return _tool_result({"status": "rejected", "message": "This tool accepts no arguments."}, is_error=True)
-
-    if name == "repo_status":
-        return _tool_result(node.repo_status())
-    if name == "heartbeat":
-        return _tool_result(_json_file(STATE_DIR / "heartbeat.json", {"status": "not_started"}))
-    if name == "engineering_loop_status":
-        return _tool_result(_json_file(STATE_DIR / "engineering_loop.json", {"status": "not_started"}))
-    if name == "pr_monitor_status":
-        return _tool_result(_json_file(STATE_DIR / "pr_monitor.json", {"status": "not_started"}))
-    if name in WRITE_TOOLS:
-        result = node.execute_action(name)
-        failed = result.get("status") not in {
-            "ok",
-            "baseline_created",
-            "partial",
-            "rejected",
-            "skipped_dirty_worktree",
-        }
-        return _tool_result(result, is_error=failed)
+    if name == "archive_search":
+        query = arguments.get("query")
+        limit = arguments.get("max_results", 20)
+        if (
+            set(arguments) - {"query", "max_results"}
+            or not isinstance(query, str)
+            or not query.strip()
+            or type(limit) is not int
+            or not 1 <= limit <= 100
+        ):
+            return _tool_result({"status": "rejected", "message": "Provide a query and an optional limit from 1 to 100."}, is_error=True)
+        database = search_archive.resolve_db_path()
+        options = argparse.Namespace(
+            query=query.strip(), limit=limit, mode="all", category=None, media_type=None,
+            source_role=None, extension=None, ocr_only=False,
+        )
+        with closing(search_archive.connect_readonly(database)) as connection:
+            connection.row_factory = sqlite3.Row
+            results = search_archive.search(connection, options)
+        return _tool_result({"database": str(database), "results": results})
 
     raise KeyError(name)
 
@@ -191,9 +157,8 @@ def handle_message(message: dict[str, Any]) -> dict[str, Any] | None:
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                 "instructions": (
-                    "KIO Executive Agent exposes fixed local-node operations plus a read-only local file/folder search. "
-                    "The search auto-discovers mounted storage so mount-name spelling does not need to be guessed. "
-                    "It never accepts arbitrary shell commands and does not auto-merge pull requests."
+                    "Search the local archive index or locate files and folders on mounted storage. "
+                    "Tools run on request and return read-only search results."
                 ),
             },
         )

@@ -5,7 +5,6 @@ import json
 import os
 import subprocess
 import sys
-import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -18,17 +17,10 @@ DEFAULT_INTERVAL_SECONDS = 6 * 60 * 60
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Continuously refresh the Nakadachi Archive AI knowledge base.")
+    parser = argparse.ArgumentParser(description="Read legacy Nakadachi Archive AI refresh status.")
     parser.add_argument("--config", default=scan_archive.default_config_path())
     parser.add_argument("--state-dir", default=DEFAULT_STATE_DIR)
     subparsers = parser.add_subparsers(dest="command", required=True)
-
-    run_parser = subparsers.add_parser("run", help="Run one refresh or keep refreshing on an interval.")
-    add_common_args(run_parser)
-    run_parser.add_argument("--once", action="store_true", help="Run one refresh and exit.")
-    run_parser.add_argument("--interval-seconds", type=int, default=None)
-    run_parser.add_argument("--limit", type=int, default=None, help="Pass a file limit to the scanner.")
-    run_parser.add_argument("--dry-run", action="store_true", help="Check paths without writing index files.")
 
     status_parser = subparsers.add_parser("status", help="Show auto-update state and configured scan roots.")
     add_common_args(status_parser)
@@ -38,26 +30,8 @@ def main() -> int:
     config = scan_archive.load_config(Path(args.config))
     state_dir = Path(args.state_dir).expanduser()
 
-    if args.command == "status":
-        render_status(build_status(config, state_dir), args.format)
-        return 0
-
-    interval = args.interval_seconds
-    if interval is None:
-        interval = int(config.get("auto_update_interval_seconds") or DEFAULT_INTERVAL_SECONDS)
-    interval = max(60, interval)
-
-    while True:
-        run_result = run_refresh(
-            project_dir=Path(__file__).resolve().parent.parent,
-            state_dir=state_dir,
-            limit=args.limit,
-            dry_run=args.dry_run,
-        )
-        print(json.dumps(run_result, ensure_ascii=False))
-        if args.once:
-            return 0 if run_result["returncode"] == 0 else run_result["returncode"]
-        time.sleep(interval)
+    render_status(build_status(config, state_dir), args.format)
+    return 0
 
 
 def add_common_args(parser: argparse.ArgumentParser) -> None:
